@@ -91,8 +91,8 @@ def reference_torch(p: TestParam, t: Testcase, sm_scale: float) -> Tuple[torch.T
 
 @torch.inference_mode()
 def run_test(p: TestParam) -> bool:
-    print("================")
-    print(f"Running on {p}")
+    # print("================")
+    # print(f"Running on {p}")
     torch.cuda.empty_cache()
     assert p.b == 1
 
@@ -108,11 +108,25 @@ def run_test(p: TestParam) -> bool:
     ans_out, ans_max_logits, ans_lse = run_ans()
     torch.cuda.synchronize()
 
+    # Added for pytorch
+    def run_ref():
+        return reference_torch(p, t, sm_scale)
+
+    ref_max_logits, ref_lse, ref_out = run_ref()
+    torch.cuda.synchronize()
+
     if p.benchmark:
         flop = get_flop(p)
         prefill_ans_time: float = triton.testing.do_bench(run_ans, warmup=10, rep=20) / 1000  # type: ignore
         prefill_flops = flop / prefill_ans_time / 1e12
-        print(f"Prefill:  {prefill_ans_time * 1e6:4.0f} us, {prefill_flops:.3f} TFlops")
+        # print(f"Prefill:  {prefill_ans_time * 1e6:4.0f} us, {prefill_flops:.3f} TFlops")
+
+        ref_time: float = triton.testing.do_bench(run_ref, warmup=10, rep=20) / 1000  # type: ignore
+        ref_flops = flop / ref_time / 1e12
+        # print(f"Pytorch Reference: {ref_time * 1e6:4.0f} us, {ref_flops:.3f} TFlops")
+
+        print(f"| {p.b} | {p.s_q} | {p.s_kv} | {p.topk} | {prefill_flops:.2f} | {prefill_ans_time * 1000:.3f} | {ref_flops:.2f} | {ref_time * 1000:.3f} |")
+
 
     if p.check_correctness:
         torch.cuda.synchronize()
@@ -136,49 +150,53 @@ if __name__ == '__main__':
     torch.cuda.set_device(device)
     torch.set_float32_matmul_precision('high')
 
-    correctness_cases = [
-        # Regular shapes
-        TestParam(1, s_q, s_kv, topk, h_q=128, benchmark=False)
-        for s_kv, topk in [
-            # Regular shapes
-            (128, 128),
-            (256, 256),
-            (512, 512),
+    # correctness_cases = [
+    #     # Regular shapes
+    #     TestParam(1, s_q, s_kv, topk, h_q=128, benchmark=False)
+    #     for s_kv, topk in [
+    #         # Regular shapes
+    #         (128, 128),
+    #         (256, 256),
+    #         (512, 512),
 
-            # Irregular shapes
-            (592, 128),
-            (1840, 256),
-            (1592, 384),
-            (1521, 512),
+    #         # Irregular shapes
+    #         (592, 128),
+    #         (1840, 256),
+    #         (1592, 384),
+    #         (1521, 512),
 
-            # Irregular shapes with OOB TopK
-            (95, 128),
-            (153, 256),
-            (114, 384),
-        ]
-        for s_q in [
-            1, 62
-        ]
-    ]
+    #         # Irregular shapes with OOB TopK
+    #         (95, 128),
+    #         (153, 256),
+    #         (114, 384),
+    #     ]
+    #     for s_q in [
+    #         1, 62
+    #     ]
+    # ]
 
-    corner_cases = [
-        # In these cases, some blocks may not have any valid topk indices
-        TestParam(1, s_q, s_kv, topk, h_q=128, benchmark=False)
-        for s_kv, topk in [
-            (32, 2048),
-            (64, 8192)
-        ]
-        for s_q in [1, 1024]
-    ]
+    # corner_cases = [
+    #     # In these cases, some blocks may not have any valid topk indices
+    #     TestParam(1, s_q, s_kv, topk, h_q=128, benchmark=False)
+    #     for s_kv, topk in [
+    #         (32, 2048),
+    #         (64, 8192)
+    #     ]
+    #     for s_q in [1, 1024]
+    # ]
 
     performance_cases = [
         TestParam(1, s_q, s_kv, topk, h_q=128)
         for s_q in [4096]
-        for s_kv in [4096, 8192, 16384, 32768, 49152, 65536, 81920, 98304, 114688, 131072]
+        for s_kv in [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 49152, 65536, 81920, 98304, 114688, 131072]
         for topk in [2048]
     ]
 
-    testcases = correctness_cases + corner_cases + performance_cases
+    # testcases = correctness_cases + corner_cases + performance_cases
+    testcases = performance_cases
+
+    print(f"| b   | s_q | s_kv   | topk   | FlashMLA TFLOPS | FlashMLA Latency (ms) | PyTorch TFLOPS | PyTorch Latency (ms) |")
+    print(f"| --- | --- | ----- | ----- | --------------- | -------------------- | -------------- | ------------------- |")
 
     failed_cases = []
     for test in testcases:

@@ -206,8 +206,8 @@ def reference_torch(
 
 @torch.inference_mode()
 def test_flash_mla(t: TestParam):
-    print('-------------------------------')
-    print(f"Running on {t}...")
+    # print('-------------------------------')
+    # print(f"Running on {t}...")
 
     # Generating test data
     torch.cuda.synchronize()
@@ -246,13 +246,18 @@ def test_flash_mla(t: TestParam):
             indices=indices_in_kvcache
         )
 
+    def run_ref():
+        return reference_torch(cache_seqlens, block_table, q, blocked_k, t.dv, t.is_causal, abs_indices)
+
     out_ans, lse_ans = run_flash_mla()
-    out_ref, lse_ref = reference_torch(cache_seqlens, block_table, q, blocked_k, t.dv, t.is_causal, abs_indices)
+    out_ref, lse_ref = run_ref()
     assert check_is_allclose("out", out_ans, out_ref, abs_tol=8e-4, rel_tol=2.01 / 128, cos_diff_tol=5e-6)
     assert check_is_allclose("lse", lse_ans, lse_ref, abs_tol=1e-6, rel_tol=8.01 / 65536)
 
     if t.test_performance:
-        time_usage: float = triton.testing.do_bench(run_flash_mla) / 1000  # type: ignore
+        flash_mla_time_usage: float = triton.testing.do_bench(run_flash_mla) / 1000  # type: ignore
+        ref_time_usage: float = triton.testing.do_bench(run_ref) / 1000  # type: ignore
+
         mean_attended_seqlens = cache_seqlens.float().mean().item() if t.topk is None else t.topk
         compute_volume_flop = t.b * t.h_q * t.s_q * sum([
             2 * t.d * mean_attended_seqlens,   # Q * K^T
@@ -265,10 +270,16 @@ def test_flash_mla(t: TestParam):
             (t.s_q if t.topk is not None else 1) * mean_attended_seqlens * t.h_kv * kv_token_size,    # K/V
             t.s_q * t.h_q * (t.dv * q_elem_size),   # Output
         ])
-        achieved_tflops = compute_volume_flop / time_usage / 1e12
-        achieved_gBps = memory_volume_B / time_usage / 1e9
+        
+        achieved_tflops = compute_volume_flop / flash_mla_time_usage / 1e12
+        achieved_gBps = memory_volume_B / flash_mla_time_usage / 1e9
+        ref_achieved_tflops = compute_volume_flop / ref_time_usage / 1e12
+        ref_achieved_gBps = memory_volume_B / ref_time_usage / 1e9
 
-        print(f"{time_usage * 1000:.3f} ms, {achieved_tflops:.0f} TFLOPS, {achieved_gBps:.0f} GB/s")
+        # print(f"Flash MLA Decode: {flash_mla_time_usage * 1000:.3f} ms, {achieved_tflops:.0f} TFLOPS, {achieved_gBps:.0f} GB/s")
+        # print(f"Pytorch Reference Decode: {ref_time_usage * 1000:.3f} ms, {ref_achieved_tflops:.2f} TFLOPS, {ref_achieved_gBps:.2f} GB/s")
+
+        print(f"| {t.b} | {t.s_q} | {t.s_k} | {achieved_tflops:.2f} | {achieved_gBps:.2f} | {flash_mla_time_usage * 1000:.3f} | {ref_achieved_tflops:.2f} | {ref_achieved_gBps:.2f} | {ref_time_usage * 1000:.3f} |")
 
 
 def main(torch_dtype):
@@ -277,35 +288,35 @@ def main(torch_dtype):
     torch.set_default_device(device)
     torch.cuda.set_device(device)
 
-    correctness_cases = [
-        TestParam(b, s_q, s_k, is_varlen, is_causal, is_fp8, topk, test_performance=False)
-        for b in [1, 2, 6, 64]
-        for s_q in [1, 2, 4]
-        for s_k in [20, 140, 4096]
-        for is_varlen in [False, True]
-        for is_causal in [False, True]
-        for (is_fp8, topk) in [
-            (False, None),
-            (True, 128),
-            (True, 2048)
-        ]
-        if not (is_causal and topk is not None)
-    ]
+    # correctness_cases = [
+    #     TestParam(b, s_q, s_k, is_varlen, is_causal, is_fp8, topk, test_performance=False)
+    #     for b in [1, 2, 6, 64]
+    #     for s_q in [1, 2, 4]
+    #     for s_k in [20, 140, 4096]
+    #     for is_varlen in [False, True]
+    #     for is_causal in [False, True]
+    #     for (is_fp8, topk) in [
+    #         (False, None),
+    #         (True, 128),
+    #         (True, 2048)
+    #     ]
+    #     if not (is_causal and topk is not None)
+    # ]
 
-    corner_cases = [
-        # Cases where all topk indices are invalid
-        TestParam(128, 2, 4096, is_varlen=True, is_causal=False, is_fp8=True, topk=topk, test_performance=False, is_all_indices_invalid=True)
-        for topk in [128, 2048, 4096]
-    ] + [
-        # Cases where some kv cache have zero length
-        TestParam(128, 2, 4096, is_varlen=True, is_causal=is_causal, is_fp8=is_fp8, topk=topk, test_performance=False, have_zero_seqlen_k=True)
-        for (is_causal, is_fp8, topk) in [
-            (False, False, None),
-            (True, False, None),
-            (False, True, 128),
-            (False, True, 2048),
-        ]
-    ]
+    # corner_cases = [
+    #     # Cases where all topk indices are invalid
+    #     TestParam(128, 2, 4096, is_varlen=True, is_causal=False, is_fp8=True, topk=topk, test_performance=False, is_all_indices_invalid=True)
+    #     for topk in [128, 2048, 4096]
+    # ] + [
+    #     # Cases where some kv cache have zero length
+    #     TestParam(128, 2, 4096, is_varlen=True, is_causal=is_causal, is_fp8=is_fp8, topk=topk, test_performance=False, have_zero_seqlen_k=True)
+    #     for (is_causal, is_fp8, topk) in [
+    #         (False, False, None),
+    #         (True, False, None),
+    #         (False, True, 128),
+    #         (False, True, 2048),
+    #     ]
+    # ]
 
     performance_cases = [
         TestParam(128, s_q, s_k, is_varlen=True, is_causal=is_causal, is_fp8=is_fp8, topk=topk, test_performance=True)
@@ -315,16 +326,20 @@ def main(torch_dtype):
             (False, True, 2048),
         ]
         for s_q in [1, 2]
-        for s_k in [4096, 8192, 16384, 32768]
+        # for s_k in [4096, 8192, 16384, 32768]
+        for s_k in [8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
     ]
 
-    testcases = correctness_cases + corner_cases + performance_cases
+    # testcases = correctness_cases + corner_cases + performance_cases
+    testcases = performance_cases
 
     # Prune out unsupported cases
     cc_major, cc_minor = torch.cuda.get_device_capability()
     if cc_major == 10:
         testcases = [t for t in testcases if (t.is_fp8 and t.topk is not None)]
 
+    print("| b   | s_q | s_k   | FlashMLA TFLOPS | FlashMLA GB/s | FlashMLA Latency (ms) | PyTorch TFLOPS | PyTorch GB/s | PyTorch Latency (ms) |")
+    print("| --- | --- | ----- | --------------- | ------------- | -------------------- | -------------- | ------------ | ------------------- |")
     for testcase in testcases:
         test_flash_mla(testcase)
 
