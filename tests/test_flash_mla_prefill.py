@@ -125,7 +125,7 @@ def run_test(p: TestParam) -> bool:
         ref_flops = flop / ref_time / 1e12
         # print(f"Pytorch Reference: {ref_time * 1e6:4.0f} us, {ref_flops:.3f} TFlops")
 
-        print(f"| {p.b} | {p.s_q} | {p.s_kv} | {p.topk} | {prefill_flops:.2f} | {prefill_ans_time * 1000:.3f} | {ref_flops:.2f} | {ref_time * 1000:.3f} |")
+        print(f"| {p.b}\t| {p.s_q}\t| {p.s_kv}\t| {p.topk}\t| {prefill_flops:.2f}\t| {prefill_ans_time * 1000:.3f}\t| {ref_flops:.2f}\t| {ref_time * 1000:.3f}\t|")
 
 
     if p.check_correctness:
@@ -189,14 +189,16 @@ if __name__ == '__main__':
         TestParam(1, s_q, s_kv, topk, h_q=128)
         for s_q in [4096]
         for s_kv in [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 49152, 65536, 81920, 98304, 114688, 131072]
-        for topk in [2048]
+        for topk in [2048]      # for Sparse testing
+        # for s_kv in [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192]
+        # for topk in [8192]    # for Dense testing (cannot use None for SM100), 8192 because no more memory
     ]
 
     # testcases = correctness_cases + corner_cases + performance_cases
     testcases = performance_cases
 
-    print(f"| b   | s_q | s_kv   | topk   | FlashMLA TFLOPS | FlashMLA Latency (ms) | PyTorch TFLOPS | PyTorch Latency (ms) |")
-    print(f"| --- | --- | ----- | ----- | --------------- | -------------------- | -------------- | ------------------- |")
+    print(f"| b  \t| s_q\t| s_kv  \t| topk  \t| FlashMLA TFLOPS\t| FlashMLA Latency (ms)\t| PyTorch TFLOPS\t| PyTorch Latency (ms)\t|")
+    print(f"| ---\t| ---\t| -----\t| -----\t| ---------------\t| --------------------\t| --------------\t| -------------------\t|")
 
     failed_cases = []
     for test in testcases:

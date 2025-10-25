@@ -279,7 +279,8 @@ def test_flash_mla(t: TestParam):
         # print(f"Flash MLA Decode: {flash_mla_time_usage * 1000:.3f} ms, {achieved_tflops:.0f} TFLOPS, {achieved_gBps:.0f} GB/s")
         # print(f"Pytorch Reference Decode: {ref_time_usage * 1000:.3f} ms, {ref_achieved_tflops:.2f} TFLOPS, {ref_achieved_gBps:.2f} GB/s")
 
-        print(f"| {t.b} | {t.s_q} | {t.s_k} | {achieved_tflops:.2f} | {achieved_gBps:.2f} | {flash_mla_time_usage * 1000:.3f} | {ref_achieved_tflops:.2f} | {ref_achieved_gBps:.2f} | {ref_time_usage * 1000:.3f} |")
+        print(f"| {t.b}\t| {t.s_q}\t| {t.s_k}\t| {t.is_causal}\t| {t.is_fp8}\t| {t.topk}\t| {achieved_tflops:.2f}\t| {achieved_gBps:.2f}\t| {flash_mla_time_usage * 1000:.3f}\t| {ref_achieved_tflops:.2f}\t| {ref_achieved_gBps:.2f}\t| {ref_time_usage * 1000:.3f}\t|")
+        # print(f"| {t.b} | {t.s_q} | {t.s_k} | {achieved_tflops:.2f} | {achieved_gBps:.2f} | {flash_mla_time_usage * 1000:.3f} | {ref_achieved_tflops:.2f} | {ref_achieved_gBps:.2f} | {ref_time_usage * 1000:.3f} |")
 
 
 def main(torch_dtype):
@@ -321,9 +322,10 @@ def main(torch_dtype):
     performance_cases = [
         TestParam(128, s_q, s_k, is_varlen=True, is_causal=is_causal, is_fp8=is_fp8, topk=topk, test_performance=True)
         for (is_causal, is_fp8, topk) in [
-            (False, False, None),
-            (True, False, None),
-            (False, True, 2048),
+            # (False, False, None),
+            # (True, False, None),
+            # (False, True, 2048), # for Sparse testing
+            (False, True, 32768), # for Dense testing (cannot use None for SM100)
         ]
         for s_q in [1, 2]
         # for s_k in [4096, 8192, 16384, 32768]
@@ -337,9 +339,9 @@ def main(torch_dtype):
     cc_major, cc_minor = torch.cuda.get_device_capability()
     if cc_major == 10:
         testcases = [t for t in testcases if (t.is_fp8 and t.topk is not None)]
-
-    print("| b   | s_q | s_k   | FlashMLA TFLOPS | FlashMLA GB/s | FlashMLA Latency (ms) | PyTorch TFLOPS | PyTorch GB/s | PyTorch Latency (ms) |")
-    print("| --- | --- | ----- | --------------- | ------------- | -------------------- | -------------- | ------------ | ------------------- |")
+    
+    print("| b  \t| s_q\t| s_k  \t| causal\t| fp8\t| topk\t| FlashMLA TFLOPS\t| FlashMLA GB/s\t| FlashMLA Latency (ms)\t| PyTorch TFLOPS\t| PyTorch GB/s\t| PyTorch Latency (ms)\t|")
+    print("| ---\t| ---\t| -----\t| ------\t| ---\t| ----\t| ---------------\t| -------------\t| --------------------\t| --------------\t| ------------\t| -------------------\t|")
     for testcase in testcases:
         test_flash_mla(testcase)
 
